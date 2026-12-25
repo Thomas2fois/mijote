@@ -48,6 +48,15 @@ label.f>input,label.f>textarea{margin-top:6px;font-size:16px;color:#2B2118}
 h3{font-size:14px;color:#B24A20;margin:22px 0 8px}
 .box{background:#fff;border:1px solid #EADFD2;border-radius:16px;padding:4px 16px}
 .box div{padding:8px 0;border-top:1px solid #F1E8DC}.box div:first-child{border-top:0}
+.box .ing{display:flex;gap:10px;align-items:center;padding:0}
+.ingb{flex:1;min-height:44px;padding:8px 0;border:0;background:none;text-align:left}
+.qty{color:#B24A20;font-weight:600;border-bottom:1px dashed #D9A78F}
+.ing.on{background:#FBEFE6;margin:4px -8px;padding:8px!important;border-radius:12px;border-top:0!important;flex-wrap:wrap}
+.ing.on input{width:96px;height:44px;text-align:center;font-weight:600}
+.ing.on .ok{width:auto;min-height:44px;padding:0 18px;margin-left:auto}
+.ing.on small{flex-basis:100%;font-size:14px;color:#6B5B4D}
+.adj{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#FBEFE6;border-radius:12px;padding:4px 14px;margin-bottom:8px;font-size:14px}
+.adj .link{color:#B24A20;font-weight:600;flex:none}
 .prev{height:140px;border-radius:16px;margin-top:6px;overflow:hidden;background:#F1D9B8;display:flex;align-items:center;justify-content:center;color:#6B5B4D;font-size:14px}
 .prev img{width:100%;height:100%;object-fit:cover}
 .found{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
@@ -93,7 +102,7 @@ const POT='<path d="M22 44h52v20a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z"/><path
 const potSvg=s=>`<svg width="${s}" height="${s}" viewBox="0 0 96 96" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${POT}</svg>`;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const S={ready:false,user:null,recipes:[],denied:false,view:'list',cat:'all',scope:'all',favs:new Set(),n:0,step:0,ing:false,q:'',id:null,photo:null,fcat:'plat',err:''};
+const S={ready:false,user:null,recipes:[],denied:false,view:'list',cat:'all',scope:'all',favs:new Set(),n:0,step:0,k:null,edit:null,ing:false,q:'',id:null,photo:null,fcat:'plat',err:''};
 let unsub=null,unsubF=null;
 const cur=()=>S.recipes.find(r=>r.id===S.id);
 
@@ -207,7 +216,7 @@ async function save(){
   try{
     if(S.id)updateDoc(doc(db,'recipes',S.id),data).catch(fail);
     else addDoc(collection(db,'recipes'),{...data,authorId:S.user.uid,authorName:S.user.displayName||'',authorPhoto:S.user.photoURL||'',createdAt:Date.now()}).catch(fail);
-    pdfFile=null;S.view=S.id?'detail':'list';render();scrollTo(0,0);
+    pdfFile=null;S.n=data.servings||0;S.k=S.edit=null;S.view=S.id?'detail':'list';render();scrollTo(0,0);
   }catch(e){alert('Enregistrement impossible ('+e.code+').')}
 }
 
@@ -241,7 +250,7 @@ async function makePdf(r){
   let ph=0;
   if(r.photo){const im=await imgData(r.photo);if(im){const k=im.h/im.w,w=Math.min(55,55/k),h=w*k;p.addImage(im.d,/png/.test(im.d.slice(0,20))?'PNG':'JPEG',M+mw-w,M,w,h);ph=h;tw=mw-w-8}}
   line(r.title,24,'times','bold',[43,33,24],2);
-  line([meta(r),r.servings?(S.n||r.servings)+' pers.':'','Ajoutée par '+author(r).name].filter(Boolean).join(' · '),11,'helvetica','normal',[107,91,77],5);
+  line([meta(r),r.servings?people(r)+' pers.':'','Ajoutée par '+author(r).name].filter(Boolean).join(' · '),11,'helvetica','normal',[107,91,77],5);
   tw=mw;y=Math.max(y,M+ph)+4;
   const sec=(t,items,num)=>{if(!items.length)return;y+=3;line(t,13,'helvetica','bold',[178,74,32],1.5);items.forEach((x,i)=>line((num?(i+1)+'. ':'• ')+x,11,'helvetica','normal',[43,33,24],1.8))};
   sec('Ingrédients',ingLines(r),0);sec('Préparation',stepLines(r.steps),1);
@@ -266,23 +275,67 @@ async function share(){
 const fail=e=>alert('Enregistrement impossible ('+(e.code||e.message)+').');
 const heart=(z,on)=>`<svg width="${z}" height="${z}" viewBox="0 0 24 24" fill="${on?'#B24A20':'none'}" stroke="#B24A20" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>`;
 function renderData(){
-  if(S.view==='form')return;
+  if(S.view==='form'||document.activeElement?.id==='have')return;
   if(S.view==='list'&&$('#cards')){$('#cards').innerHTML=cards();return}
   render();
 }
-function scale(line,f){
-  if(f===1)return line;
+// Lit « 300g de lentilles » : quantité, espace, unité, reste. null si la ligne n'a pas de quantité ajustable.
+function parseIng(line){
   const m=line.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?)(\s*)(.*)$/);
-  if(!m||/^(ou|à|-|–)\s*\d/i.test(m[3]))return line;
+  if(!m||/^(ou|à|-|–)\s*\d/i.test(m[3]))return null;
   const t=m[1];let v;
   if(t.includes('/')){const p=t.split(/\s+/),fr=p[p.length-1].split('/');v=(p.length>1?+p[0]:0)+fr[0]/fr[1]}else v=parseFloat(t.replace(',','.'));
-  return String(Math.round(v*f*100)/100).replace('.',',')+m[2]+m[3];
+  if(!(v>0&&isFinite(v)))return null;
+  const u=(m[3].match(/^(kg|kilos?|mg|gr?|grammes?|ml|cl|dl|l|litres?)(?=[\s.,']|$)/i)||[''])[0];
+  return{v,t,sp:m[2],rest:m[3],u,big:/^(k|l)/i.test(u)};
 }
-const ingLines=r=>{const f=r.servings&&S.n?S.n/r.servings:1;return lines(r.ingredients).map(x=>scale(x,f))};
+const dec=(v,d)=>String(+v.toFixed(d)).replace('.',',');
+// Poids et volumes en décimal, le reste (cuillères, oignons…) en fractions lisibles.
+function nice(v,p){
+  if(p.u)return p.big?dec(v,2):dec(v,v>=10?0:1);
+  if(v>=10)return dec(v,0);
+  const n=Math.floor(v),fr=[[0,''],[.25,'1/4'],[1/3,'1/3'],[.5,'1/2'],[2/3,'2/3'],[.75,'3/4'],[1,'']];
+  const b=fr.reduce((x,y)=>Math.abs(y[0]-(v-n))<Math.abs(x[0]-(v-n))?y:x),w=n+(b[0]===1?1:0);
+  if(!w&&!b[1])return dec(v,2)==='0'?'un peu':dec(v,2);
+  return [w||'',b[1]].filter(Boolean).join(' ');
+}
+const factor=r=>S.k?S.k.f:(r.servings&&S.n?S.n/r.servings:1);
+const people=r=>S.k?'≈ '+dec(Math.max(.1,r.servings*S.k.f),1):String(S.n||r.servings);
+const qtyOf=(p,i,f)=>S.k&&S.k.i===i?dec(S.k.v,3):f===1?p.t:nice(p.v*f,p);
+const ingLines=r=>{const f=factor(r);return lines(r.ingredients).map((x,i)=>{const p=parseIng(x);return p?qtyOf(p,i,f)+p.sp+p.rest:x})};
+// Pour « 1 kg » ou « 1 l », on saisit en g ou en ml : plus naturel que 0,3.
+const editUnit=p=>p.big?(/^k/i.test(p.u)?{u:'g',c:1000}:{u:'ml',c:1000}):{u:p.u,c:1};
+const ingName=p=>p.rest.slice(p.u.length).replace(/^\s*(de\s+|d['’]\s*)?/i,'')||p.rest;
+function ingRow(x,i,f){
+  const p=parseIng(x);
+  if(!p)return `<span style="padding:11px 0">${esc(x)}</span>`;
+  return `<button class="ingb" data-act="have" data-i="${i}"><span class="qty">${esc(qtyOf(p,i,f)+(p.u?p.sp+p.u:''))}</span>${esc(p.u?p.rest.slice(p.u.length):p.sp+p.rest)}</button>`;
+}
+function editRow(x,i){
+  const p=parseIng(x),e=editUnit(p),v=S.k&&S.k.i===i?dec(S.k.v*e.c,3):'';
+  return `<small>${esc(ingName(p))} : prévu ${esc(p.t+p.sp+p.u)}</small><span>J’ai</span><input type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" id="have" aria-label="Quantité disponible : ${esc(ingName(p))}" value="${v}"><span>${esc(e.u)}</span><button class="btn pri ok" data-act="haveok">OK</button>`;
+}
+function adjHtml(r){
+  if(!S.k||S.edit!=null)return '';
+  const p=parseIng(lines(r.ingredients)[S.k.i]);if(!p)return '';
+  return `<div class="adj"><span>Ajusté pour <b>${esc(dec(S.k.v,3)+p.sp+p.rest)}</b></span><button class="link" data-act="havex">Annuler</button></div>`;
+}
+const noteHtml=r=>Math.abs(factor(r)-1)>1e-9?'Quantités ajustées : à vérifier (œufs, pâte, temps de cuisson…).':'';
 function ingHtml(r){
-  const l=ingLines(r);if(!l.length)return '';
-  const st=r.servings?`<div class="row" style="justify-content:space-between;margin-top:18px"><span class="muted">Nombre de personnes</span><div class="row"><button class="stp" data-act="nminus" aria-label="Une personne de moins">−</button><b style="min-width:24px;text-align:center">${S.n}</b><button class="stp" data-act="nplus" aria-label="Une personne de plus">+</button></div></div>`:'';
-  return `${st}<h3>Ingrédients</h3><div class="box">${l.map(x=>`<div>${esc(x)}</div>`).join('')}</div>${r.servings&&S.n!==r.servings?'<p class="muted" style="font-size:13px;margin:8px 0 0">Quantités ajustées : à vérifier (œufs, pâte…).</p>':''}`;
+  const l=lines(r.ingredients);if(!l.length)return '';
+  const f=factor(r),can=l.some(parseIng);
+  const st=r.servings?`<div class="row" style="justify-content:space-between;margin-top:18px"><span class="muted">Nombre de personnes</span><div class="row"><button class="stp" data-act="nminus" aria-label="Une personne de moins">−</button><b id="ppl" style="min-width:48px;text-align:center">${people(r)}</b><button class="stp" data-act="nplus" aria-label="Une personne de plus">+</button></div></div>`:'';
+  return `${st}<h3 style="margin-bottom:${can?2:8}px">Ingrédients</h3>${can?'<p class="muted" style="font-size:13px;margin:0 0 8px">Touche un ingrédient pour indiquer la quantité que tu as.</p>':''}<div id="adj">${adjHtml(r)}</div><div class="box">${l.map((x,i)=>`<div class="ing${S.edit===i?' on':''}" data-row="${i}">${S.edit===i&&parseIng(x)?editRow(x,i):ingRow(x,i,f)}</div>`).join('')}</div><p class="muted" id="note" style="font-size:13px;margin:8px 0 0">${noteHtml(r)}</p>`;
+}
+// Pendant la saisie : on recalcule tout sauf la ligne en cours, pour garder le clavier ouvert.
+function onHave(val){
+  const r=cur(),l=lines(r?.ingredients),p=l[S.edit]&&parseIng(l[S.edit]);if(!p)return;
+  const v=parseFloat(val.replace(/\s/g,'').replace(',','.'))/editUnit(p).c;
+  S.k=v>0?{i:S.edit,v,f:v/p.v}:null;pdfFile=null;
+  const f=factor(r);
+  document.querySelectorAll('[data-row]').forEach(d=>{const i=+d.dataset.row;if(i!==S.edit)d.innerHTML=ingRow(l[i],i,f)});
+  $('#adj').innerHTML=adjHtml(r);$('#note').textContent=noteHtml(r);
+  if($('#ppl'))$('#ppl').textContent=people(r);
 }
 const upd=()=>{pdfFile=null;const b=$('#ingbox'),r=cur();if(b&&r)b.innerHTML=ingHtml(r)};
 function cookHtml(){
@@ -302,10 +355,13 @@ const act={
   gimg:(b,e)=>{const q=$('#f-title').value.trim();if(!q){e.preventDefault();alert("Saisis d'abord un titre.");return}b.href='https://www.google.com/search?tbm=isch&q='+encodeURIComponent(q+' recette');showPasteBar()},
   pbarx:()=>hidePbar(),
   paste:async()=>{try{for(const x of await navigator.clipboard.read()){const t=x.types.find(y=>y.startsWith('image/'));if(t){S.photo=await shrink(await x.getType(t));showPhoto();hidePbar();return}}alert("Aucune image copiée. Dans Google Images, appuie longuement sur la photo puis choisis « Copier ».")}catch(e){alert("Impossible de coller l'image ("+(e.name||'erreur')+").")}},
-  fav:()=>{const id=S.id,r=doc(db,'users',S.user.uid,'favorites',id);(S.favs.has(id)?deleteDoc(r):setDoc(r,{t:Date.now()})).catch(()=>alert('Favori non enregistré.'))},
-  nminus:()=>{S.n=Math.max(1,S.n-1);upd()},
-  nplus:()=>{S.n=Math.min(99,S.n+1);upd()},
-  cook:()=>{S.step=0;S.ing=false;S.view='cook';wake(true);render();scrollTo(0,0)},
+  fav:()=>{S.edit=null;const id=S.id,r=doc(db,'users',S.user.uid,'favorites',id);(S.favs.has(id)?deleteDoc(r):setDoc(r,{t:Date.now()})).catch(()=>alert('Favori non enregistré.'))},
+  have:b=>{S.edit=+b.dataset.i;upd();const h=$('#have');if(h){h.focus();h.select()}},
+  haveok:()=>{S.edit=null;upd()},
+  havex:()=>{S.k=S.edit=null;upd()},
+  nminus:()=>{const r=cur(),v=S.k?Math.ceil(+(r.servings*S.k.f).toFixed(1)):S.n;S.k=S.edit=null;S.n=Math.max(1,v-1);upd()},
+  nplus:()=>{const r=cur(),v=S.k?Math.floor(+(r.servings*S.k.f).toFixed(1)):S.n;S.k=S.edit=null;S.n=Math.min(99,v+1);upd()},
+  cook:()=>{S.edit=null;S.step=0;S.ing=false;S.view='cook';wake(true);render();scrollTo(0,0)},
   cookend:()=>{S.view='detail';wake(false);render()},
   cooking:()=>{S.ing=!S.ing;render()},
   prev:()=>{S.step=Math.max(0,S.step-1);render()},
@@ -314,7 +370,7 @@ const act={
 
   login,logout:()=>signOut(auth),save,search,share,
   new:()=>{S.id=null;S.photo=null;S.fcat='plat';S.view='form';render();scrollTo(0,0)},
-  open:b=>{S.id=b.dataset.id;S.n=(cur()||{}).servings||0;S.ing=false;S.view='detail';pdfFile=null;loadPdf().catch(()=>{});render();scrollTo(0,0)},
+  open:b=>{S.id=b.dataset.id;S.n=(cur()||{}).servings||0;S.k=S.edit=null;S.ing=false;S.view='detail';pdfFile=null;loadPdf().catch(()=>{});render();scrollTo(0,0)},
   back:()=>{S.view=(S.view==='form'&&S.id)?'detail':'list';render();scrollTo(0,0)},
   edit:()=>{const r=cur();S.photo=r.photo||null;S.fcat=r.category||'plat';S.view='form';render();scrollTo(0,0)},
   del:async()=>{if(!confirm('Supprimer cette recette ?'))return;try{deleteDoc(doc(db,'recipes',S.id)).catch(e=>alert('Suppression impossible ('+e.code+').'));S.view='list';render()}catch(e){alert('Suppression impossible ('+e.code+').')}},
@@ -326,8 +382,10 @@ const act={
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)act[b.dataset.act]?.(b,e)});
 document.addEventListener('input',e=>{
   if(e.target.id==='q'){S.q=e.target.value;$('#cards').innerHTML=cards()}
+  if(e.target.id==='have')onHave(e.target.value);
   if(e.target.id==='f-on')$('#f-people').disabled=!e.target.checked;
 });
+document.addEventListener('keydown',e=>{if(e.target.id==='have'&&e.key==='Enter')act.haveok()});
 document.addEventListener('change',async e=>{
   if(e.target.id==='f-file'&&e.target.files[0]){try{S.photo=await shrink(e.target.files[0]);showPhoto()}catch(x){alert("Impossible de lire cette image.")}}
 });
